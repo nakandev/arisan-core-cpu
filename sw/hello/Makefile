@@ -1,6 +1,6 @@
 CROSS   ?= riscv64-unknown-elf
 MAIN    ?= main.c
-CFLAGS  := -march=rv32i_zicsr -mabi=ilp32 -O2 -Wall -ffreestanding -nostdlib -nostartfiles -static -mno-relax
+CFLAGS  := -march=rv32i_zicsr -mabi=ilp32 -O2 -Wall -ffreestanding -nostdlib -nostartfiles -static -mno-relax -Wl,--build-id=none
 
 all: hello.hex
 

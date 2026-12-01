@@ -31,5 +31,11 @@ SECTIONS {
         _bss_end = .;
     } > RAM
 
+    /DISCARD/ : {
+        *(.note*)
+        *(.comment)
+        *(.riscv.attributes)
+    }
+
     _stack_top = ORIGIN(RAM) + LENGTH(RAM);
 }
