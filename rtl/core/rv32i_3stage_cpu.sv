@@ -66,8 +66,20 @@ module rv32i_3stage_cpu (
 
     if_ex_reg_t if_ex;
 
+    // 命令メモリは1サイクル遅れで応答するため、分岐直後に返ってくる
+    // 分岐先ではないアドレスの命令(ワンサイクル分)を破棄する
+    logic kill_fetch;
+
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n || flush_if_ex) begin
+        if (!rst_n) begin
+            kill_fetch <= 1'b0;
+        end else if (!stall) begin
+            kill_fetch <= ex_take_branch;
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n || flush_if_ex || (kill_fetch && !stall)) begin
             if_ex.pc   <= 32'h0000_0000;
             if_ex.inst <= 32'h0000_0013; // NOP (addi x0, x0, 0)
         end else if (!stall) begin
@@ -129,6 +141,8 @@ module rv32i_3stage_cpu (
     // ALU Logic
     logic [31:0] alu_operand_a, alu_operand_b;
     logic [31:0] alu_result;
+    logic signed [31:0] sra_result; // 三項演算子内で混在すると論理シフトになるため分離
+    assign sra_result = $signed(alu_operand_a) >>> alu_operand_b[4:0];
 
     always_comb begin
         case (opcode)
@@ -157,7 +171,7 @@ module rv32i_3stage_cpu (
                     3'b010: alu_result = ($signed(alu_operand_a) < $signed(alu_operand_b)) ? 32'd1 : 32'd0;
                     3'b011: alu_result = (alu_operand_a < alu_operand_b) ? 32'd1 : 32'd0;
                     3'b100: alu_result = alu_operand_a ^ alu_operand_b;
-                    3'b101: alu_result = funct7[5] ? ($signed(alu_operand_a) >>> alu_operand_b[4:0]) : (alu_operand_a >> alu_operand_b[4:0]);
+                    3'b101: alu_result = funct7[5] ? sra_result : (alu_operand_a >> alu_operand_b[4:0]);
                     3'b110: alu_result = alu_operand_a | alu_operand_b;
                     3'b111: alu_result = alu_operand_a & alu_operand_b;
                 endcase

@@ -124,11 +124,6 @@ module rv32i_ahb_bridge (
                 dmem_rdata_latched_q <= 1'b0;
             end
 
-            // データフェーズ用 HWDATA は直前アドレスフェーズの aligned_wdata をラッチ
-            if (dmem_addr_phase_q) begin
-                hwdata_q <= aligned_wdata;
-            end
-
             // 新規転送の受け付け
             if (accept_new_dmem && dmem_req) begin
                 dmem_addr_phase_q <= 1'b1;
@@ -136,6 +131,8 @@ module rv32i_ahb_bridge (
                 dmem_haddr_q      <= cpu_dmem_addr;
                 dmem_hwrite_q     <= cpu_dmem_we;
                 dmem_hsize_q      <= cpu_dmem_size;
+                // データフェーズ用 HWDATA はアドレスフェーズ終了時点の aligned_wdata をラッチ
+                hwdata_q          <= aligned_wdata;
             end else begin
                 dmem_addr_phase_q <= 1'b0;
                 dmem_dp_read_q    <= 1'b0;

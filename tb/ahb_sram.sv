@@ -142,7 +142,7 @@ module ahb_sram #(
         bus.HRDATA = 32'd0;
         rd_off = 0;
         if (dp_active && !dp_write && in_range(dp_addr)) begin
-            rd_off = to_offset(dp_addr);
+            rd_off = to_offset(dp_addr) & ~3; // バイトレーン位置はワード境界に揃えて返す
             if (rd_off + 3 < MEM_BYTES) begin
                 bus.HRDATA = {mem[rd_off + 3], mem[rd_off + 2], mem[rd_off + 1], mem[rd_off + 0]};
             end
