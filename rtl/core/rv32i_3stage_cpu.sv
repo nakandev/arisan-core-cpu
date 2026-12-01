@@ -369,15 +369,32 @@ module rv32i_3stage_cpu (
     assign dmem_size  = ((opcode == 7'b0100011) || (opcode == 7'b0000011)) ? {1'b0, funct3[1:0]} : 3'b010;
     assign ecall_out  = if_ex_valid && is_ecall;
 
-    // 実機デバッグ用の sticky フラグ: valid / CSR命令デコード / CSR書込 / トラップ
+    // 実機デバッグ用: 最初のトラップの cause / PC を LED に順番表示 (約1.1秒ごと)
+    // 順序: 1111(区切り) -> cause -> pc[5:2] -> pc[9:6] -> (繰り返し)。トラップ前は 0000
+    logic        dbg_trapped;
+    logic [3:0]  dbg_cause;
+    logic [9:2]  dbg_pc;
+    logic [27:0] dbg_cnt;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) dbg <= 4'b0000;
-        else begin
-            if (if_ex_valid)                                            dbg[0] <= 1'b1;
-            if (is_csr)                                                 dbg[1] <= 1'b1;
-            if (if_ex_valid && is_csr && !ex_trap && ex_commit && csr_write_en) dbg[2] <= 1'b1;
-            if (ex_trap)                                                dbg[3] <= 1'b1;
+        if (!rst_n) begin
+            dbg_trapped <= 1'b0; dbg_cause <= 4'd0; dbg_pc <= 8'd0; dbg_cnt <= 28'd0;
+        end else begin
+            dbg_cnt <= dbg_cnt + 1'b1;
+            if (ex_trap && !dbg_trapped) begin
+                dbg_trapped <= 1'b1;
+                dbg_cause   <= trap_cause[3:0];
+                dbg_pc      <= if_ex.pc[9:2];
+            end
         end
+    end
+    always_comb begin
+        if (!dbg_trapped) dbg = 4'b0000;
+        else case (dbg_cnt[27:26])
+            2'd0:    dbg = 4'b1111;
+            2'd1:    dbg = dbg_cause;
+            2'd2:    dbg = dbg_pc[5:2];
+            default: dbg = dbg_pc[9:6];
+        endcase
     end
 
     always_comb begin
