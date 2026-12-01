@@ -96,7 +96,8 @@ module rv32i_3stage_cpu (
     // EX ステージの命令が有効(バブルでない)か。割り込み受付や minstret に使う
     logic if_ex_valid;
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    // flush と同じ同期制御にそろえる (非同期リセットと混在させると Vivado が誤合成する)
+    always_ff @(posedge clk) begin
         if (!rst_n || flush_if_ex || (kill_fetch && !stall)) begin
             if_ex.pc    <= 32'h0000_0000;
             if_ex.inst  <= 32'h0000_0013; // NOP (addi x0, x0, 0)
