@@ -33,7 +33,7 @@ CPP_SRCS := $(CURDIR)/../tb/sim_main.cpp
 LINK_LD           := $(RISCV_TESTS_DIR)/env/p/link.ld
 LINK_PATCH_STAMP  := $(BUILD_DIR)/.link_ld_0x0.done
 
-.PHONY: all sim patch-link-ld riscv-tests-build bins test-rv32ui clean distclean
+.PHONY: all sim patch-link-ld riscv-tests-build bins test-rv32ui soc-hex soc-sim clean distclean
 
 all: test-rv32ui
 
@@ -113,6 +113,34 @@ test-rv32ui: sim bins
 		echo "FAILED TESTS:$$failed_list"; \
 		exit 1; \
 	fi
+
+# 5. SoC (CPU + RAM + UART) のシステムテスト: sw/hello を実行し UART 出力を検証
+SOC_BUILD_DIR := $(BUILD_DIR)/soc
+SOC_HEX       := $(CURDIR)/../sw/hello/hello.hex
+SOC_SRCS := \
+	$(CURDIR)/../rtl/interface/ahb_if.sv \
+	$(CURDIR)/../rtl/core/rv32i_3stage_cpu.sv \
+	$(CURDIR)/../rtl/ahbif/rv32i_ahb_bridge.sv \
+	$(CURDIR)/../rtl/ahbif/rv32i_ahb_top.sv \
+	$(CURDIR)/../rtl/mem/ahb_dpram.sv \
+	$(CURDIR)/../rtl/soc/ahb_dmem_decoder.sv \
+	$(CURDIR)/../rtl/uart/uart_fifo.sv \
+	$(CURDIR)/../rtl/uart/uart_tx.sv \
+	$(CURDIR)/../rtl/uart/uart_rx.sv \
+	$(CURDIR)/../rtl/uart/ahblite_uart.sv \
+	$(CURDIR)/../rtl/soc/rv32i_soc.sv \
+	$(CURDIR)/../tb/tb_rv32i_soc.sv
+
+soc-hex:
+	$(MAKE) -C $(CURDIR)/../sw/hello CROSS=$(CROSS)
+
+soc-sim: soc-hex
+	$(VERILATOR) --binary --timing --Mdir $(SOC_BUILD_DIR) \
+		--top-module tb_rv32i_soc \
+		-GINIT_FILE='"$(SOC_HEX)"' \
+		$(VERILATOR_W_FLAGS) -Wno-fatal -Wno-TIMESCALEMOD \
+		$(SOC_SRCS)
+	$(SOC_BUILD_DIR)/Vtb_rv32i_soc
 
 clean:
 	rm -rf $(BUILD_DIR)

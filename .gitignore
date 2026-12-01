@@ -1,2 +1,5 @@
 test/riscv-tests/
 test/build/
+sw/**/*.elf
+sw/**/*.bin
+sw/**/*.hex
