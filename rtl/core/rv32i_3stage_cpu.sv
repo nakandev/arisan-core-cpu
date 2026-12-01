@@ -15,7 +15,12 @@ module rv32i_3stage_cpu (
     output logic        dmem_re,
     output logic [3:0]  dmem_be,
     output logic [2:0]  dmem_size,
-    output logic        ecall_out
+    output logic        ecall_out,
+
+    // 割り込み入力 (レベル)
+    input  logic        irq_ext,
+    input  logic        irq_timer,
+    input  logic        irq_sw
 );
 
     // =========================================================================
@@ -27,6 +32,8 @@ module rv32i_3stage_cpu (
     // 分岐/ジャンプ信号 (EXステージからフィードバック)
     logic        ex_take_branch;
     logic [31:0] ex_target_pc;
+    logic        ex_br_taken;
+    logic [31:0] ex_br_target;
 
     always_comb begin
         if (ex_take_branch) begin
@@ -78,13 +85,25 @@ module rv32i_3stage_cpu (
         end
     end
 
+    // リセット直後の最初の1サイクルは imem_rdata が有効な命令ではない
+    logic fetch_v;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) fetch_v <= 1'b0;
+        else if (!stall) fetch_v <= 1'b1;
+    end
+
+    // EX ステージの命令が有効(バブルでない)か。割り込み受付や minstret に使う
+    logic if_ex_valid;
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n || flush_if_ex || (kill_fetch && !stall)) begin
-            if_ex.pc   <= 32'h0000_0000;
-            if_ex.inst <= 32'h0000_0013; // NOP (addi x0, x0, 0)
+            if_ex.pc    <= 32'h0000_0000;
+            if_ex.inst  <= 32'h0000_0013; // NOP (addi x0, x0, 0)
+            if_ex_valid <= 1'b0;
         end else if (!stall) begin
-            if_ex.pc   <= fetch_pc;
-            if_ex.inst <= imem_rdata;
+            if_ex.pc    <= fetch_pc;
+            if_ex.inst  <= fetch_v ? imem_rdata : 32'h0000_0013;
+            if_ex_valid <= fetch_v;
         end
     end
 
@@ -138,9 +157,131 @@ module rv32i_3stage_cpu (
             ex_rs2_data = rf_rs2_data;
     end
 
-    // ALU Logic
+    // =========================================================================
+    // 2a. 命令デコード / CSR / 例外・割り込み (M-mode のみ)
+    // =========================================================================
+    localparam logic [6:0] OP_LUI = 7'b0110111, OP_AUIPC = 7'b0010111, OP_JAL = 7'b1101111,
+                           OP_JALR = 7'b1100111, OP_BRANCH = 7'b1100011, OP_LOAD = 7'b0000011,
+                           OP_STORE = 7'b0100011, OP_OPIMM = 7'b0010011, OP_OP = 7'b0110011,
+                           OP_MISC = 7'b0001111, OP_SYSTEM = 7'b1110011;
+
+    wire is_load   = (opcode == OP_LOAD);
+    wire is_store  = (opcode == OP_STORE);
+    wire is_system = (opcode == OP_SYSTEM);
+    wire is_csr    = is_system && (funct3 != 3'b000);
+
+    wire is_ecall  = (if_ex.inst == 32'h0000_0073);
+    wire is_ebreak = (if_ex.inst == 32'h0010_0073);
+    wire is_mret   = (if_ex.inst == 32'h3020_0073);
+    wire is_wfi    = (if_ex.inst == 32'h1050_0073);
+
     logic [31:0] alu_operand_a, alu_operand_b;
     logic [31:0] alu_result;
+    logic        ex_illegal;
+    logic [31:0] csr_rdata;
+    logic        csr_exists, csr_read_only;
+
+    wire csr_write_en = (funct3[1:0] == 2'b01) || (rs1_addr != 5'd0);
+
+    always_comb begin
+        ex_illegal = 1'b0;
+        case (opcode)
+            OP_LUI, OP_AUIPC, OP_JAL: ex_illegal = 1'b0;
+            OP_JALR:   ex_illegal = (funct3 != 3'b000);
+            OP_BRANCH: ex_illegal = (funct3 == 3'b010) || (funct3 == 3'b011);
+            OP_LOAD:   ex_illegal = (funct3 == 3'b011) || (funct3 == 3'b110) || (funct3 == 3'b111);
+            OP_STORE:  ex_illegal = (funct3 > 3'b010);
+            OP_OPIMM: begin
+                if (funct3 == 3'b001)      ex_illegal = (funct7 != 7'b0000000);
+                else if (funct3 == 3'b101) ex_illegal = (funct7 != 7'b0000000) && (funct7 != 7'b0100000);
+            end
+            OP_OP: begin
+                if (funct7 == 7'b0000000)      ex_illegal = 1'b0;
+                else if (funct7 == 7'b0100000) ex_illegal = (funct3 != 3'b000) && (funct3 != 3'b101);
+                else                           ex_illegal = 1'b1;
+            end
+            OP_MISC:   ex_illegal = (funct3 > 3'b001);
+            OP_SYSTEM: begin
+                if (funct3 == 3'b000)
+                    ex_illegal = !(is_ecall || is_ebreak || is_mret || is_wfi);
+                else if (funct3 == 3'b100)
+                    ex_illegal = 1'b1;
+                else
+                    ex_illegal = !csr_exists || (csr_write_en && csr_read_only);
+            end
+            default:   ex_illegal = 1'b1;
+        endcase
+    end
+
+    // 例外要因 (優先順位: 不正命令 > ecall/ebreak > 分岐先ミスアライン > load/store ミスアライン)
+    logic        ex_exc;
+    logic [3:0]  ex_exc_cause;
+    logic [31:0] ex_exc_tval;
+
+    wire misal_ls = (funct3[1:0] == 2'b10) ? (alu_result[1:0] != 2'b00) :
+                    (funct3[1:0] == 2'b01) ? alu_result[0] : 1'b0;
+
+    always_comb begin
+        ex_exc       = 1'b0;
+        ex_exc_cause = 4'd0;
+        ex_exc_tval  = 32'd0;
+        if (if_ex_valid) begin
+            if (ex_illegal) begin
+                ex_exc = 1'b1; ex_exc_cause = 4'd2; ex_exc_tval = if_ex.inst;
+            end else if (is_ecall) begin
+                ex_exc = 1'b1; ex_exc_cause = 4'd11;
+            end else if (is_ebreak) begin
+                ex_exc = 1'b1; ex_exc_cause = 4'd3;
+            end else if (ex_br_taken && ex_br_target[1]) begin
+                ex_exc = 1'b1; ex_exc_cause = 4'd0; ex_exc_tval = ex_br_target;
+            end else if (is_load && misal_ls) begin
+                ex_exc = 1'b1; ex_exc_cause = 4'd4; ex_exc_tval = alu_result;
+            end else if (is_store && misal_ls) begin
+                ex_exc = 1'b1; ex_exc_cause = 4'd6; ex_exc_tval = alu_result;
+            end
+        end
+    end
+
+    logic        csr_irq_take;
+    logic [31:0] csr_irq_cause, csr_mtvec, csr_mepc;
+
+    wire ex_irq  = if_ex_valid && csr_irq_take;
+    wire ex_trap = ex_irq || ex_exc;
+    wire ex_mret = if_ex_valid && is_mret && !ex_trap;
+
+    wire [31:0] trap_cause = ex_irq ? csr_irq_cause : {28'd0, ex_exc_cause};
+    wire [31:0] trap_tval  = ex_irq ? 32'd0 : ex_exc_tval;
+    wire [31:0] trap_vec   = {csr_mtvec[31:2], 2'b00} +
+                             ((ex_irq && csr_mtvec[0]) ? {25'd0, csr_irq_cause[4:0], 2'b00} : 32'd0);
+
+    wire ex_commit = !stall;
+
+    rv32i_csr u_csr (
+        .clk         (clk),
+        .rst_n       (rst_n),
+        .addr        (if_ex.inst[31:20]),
+        .rdata       (csr_rdata),
+        .exists      (csr_exists),
+        .read_only   (csr_read_only),
+        .we          (if_ex_valid && is_csr && !ex_trap && ex_commit && csr_write_en),
+        .op          (funct3[1:0]),
+        .src         (funct3[2] ? {27'd0, rs1_addr} : ex_rs1_data),
+        .trap_enter  (ex_trap && ex_commit),
+        .trap_epc    (if_ex.pc),
+        .trap_cause  (trap_cause),
+        .trap_tval   (trap_tval),
+        .mret        (ex_mret && ex_commit),
+        .instret_inc (if_ex_valid && !ex_trap && ex_commit),
+        .irq_ext     (irq_ext),
+        .irq_timer   (irq_timer),
+        .irq_sw      (irq_sw),
+        .irq_take    (csr_irq_take),
+        .irq_cause   (csr_irq_cause),
+        .mtvec_o     (csr_mtvec),
+        .mepc_o      (csr_mepc)
+    );
+
+    // ALU Logic
     logic signed [31:0] sra_result; // 三項演算子内で混在すると論理シフトになるため分離
     assign sra_result = $signed(alu_operand_a) >>> alu_operand_b[4:0];
 
@@ -177,52 +318,57 @@ module rv32i_3stage_cpu (
                 endcase
             end
             7'b0000011, 7'b0100011: alu_result = alu_operand_a + alu_operand_b; // Load/Store address
+            7'b1110011: alu_result = csr_rdata;                                 // CSR 読み出し値
             default: alu_result = 32'd0;
         endcase
     end
 
     // 分岐・ジャンプ制御 logic
     always_comb begin
-        ex_take_branch = 1'b0;
-        ex_target_pc   = 32'd0;
+        ex_br_taken = 1'b0;
+        ex_br_target   = 32'd0;
         case (opcode)
             7'b1101111: begin // JAL
-                ex_take_branch = 1'b1;
-                ex_target_pc   = if_ex.pc + imm_j;
+                ex_br_taken = 1'b1;
+                ex_br_target   = if_ex.pc + imm_j;
             end
             7'b1100111: begin // JALR
-                ex_take_branch = 1'b1;
-                ex_target_pc   = (ex_rs1_data + imm_i) & ~32'd1;
+                ex_br_taken = 1'b1;
+                ex_br_target   = (ex_rs1_data + imm_i) & ~32'd1;
             end
             7'b1100011: begin // Branch
-                ex_target_pc = if_ex.pc + imm_b;
+                ex_br_target = if_ex.pc + imm_b;
                 case (funct3)
-                    3'b000:  ex_take_branch = (ex_rs1_data == ex_rs2_data);                   // BEQ
-                    3'b001:  ex_take_branch = (ex_rs1_data != ex_rs2_data);                   // BNE
-                    3'b100:  ex_take_branch = ($signed(ex_rs1_data) < $signed(ex_rs2_data));  // BLT
-                    3'b101:  ex_take_branch = ($signed(ex_rs1_data) >= $signed(ex_rs2_data)); // BGE
-                    3'b110:  ex_take_branch = (ex_rs1_data < ex_rs2_data);                    // BLTU
-                    3'b111:  ex_take_branch = (ex_rs1_data >= ex_rs2_data);                   // BGEU
-                    default: ex_take_branch = 1'b0;
+                    3'b000:  ex_br_taken = (ex_rs1_data == ex_rs2_data);                   // BEQ
+                    3'b001:  ex_br_taken = (ex_rs1_data != ex_rs2_data);                   // BNE
+                    3'b100:  ex_br_taken = ($signed(ex_rs1_data) < $signed(ex_rs2_data));  // BLT
+                    3'b101:  ex_br_taken = ($signed(ex_rs1_data) >= $signed(ex_rs2_data)); // BGE
+                    3'b110:  ex_br_taken = (ex_rs1_data < ex_rs2_data);                    // BLTU
+                    3'b111:  ex_br_taken = (ex_rs1_data >= ex_rs2_data);                   // BGEU
+                    default: ex_br_taken = 1'b0;
                 endcase
             end
             default: begin
-                ex_take_branch = 1'b0;
-                ex_target_pc   = 32'd0;
+                ex_br_taken = 1'b0;
+                ex_br_target   = 32'd0;
             end
         endcase
     end
 
+    // トラップ / mret / 分岐のリダイレクト統合
+    assign ex_take_branch = ex_trap || ex_mret || ex_br_taken;
+    assign ex_target_pc   = ex_trap ? trap_vec : (ex_mret ? csr_mepc : ex_br_target);
+
     // データメモリ制御線 (EXステージ出力)
     assign dmem_addr  = alu_result;
     assign dmem_wdata = ex_rs2_data;
-    assign dmem_we    = (opcode == 7'b0100011); // STORE命令時のみ高値
-    assign dmem_re    = (opcode == 7'b0000011); // LOAD命令時のみ高値
+    assign dmem_we    = is_store && !ex_trap;   // STORE命令時のみ高値 (トラップ時は抑止)
+    assign dmem_re    = is_load  && !ex_trap;   // LOAD命令時のみ高値 (トラップ時は抑止)
     assign dmem_size  = ((opcode == 7'b0100011) || (opcode == 7'b0000011)) ? {1'b0, funct3[1:0]} : 3'b010;
-    assign ecall_out  = (opcode == 7'b1110011) && (funct3 == 3'b000) && (if_ex.inst[31:20] == 12'd0);
+    assign ecall_out  = if_ex_valid && is_ecall;
 
     always_comb begin
-        if (opcode == 7'b0100011) begin
+        if (is_store && !ex_trap) begin
             case (funct3[1:0])
                 2'b00:   dmem_be = 4'b0001 << alu_result[1:0]; // SB
                 2'b01:   dmem_be = 4'b0011 << alu_result[1:0]; // SH
@@ -250,7 +396,9 @@ module rv32i_3stage_cpu (
     assign reg_write_candidate = (opcode == 7'b0110011) || (opcode == 7'b0010011) ||
                                  (opcode == 7'b0000011) || (opcode == 7'b0110111) ||
                                  (opcode == 7'b0010111) || (opcode == 7'b1101111) ||
-                                 (opcode == 7'b1100111);
+                                 (opcode == 7'b1100111) || is_csr;
+    logic reg_write_commit;
+    assign reg_write_commit = reg_write_candidate && !ex_trap;
 
     // ストール中は ex_wb の内容を保持し、reg_write を潰さないことで
     // WBステージのバイパスおよびストール解除後のコミットを維持する
@@ -268,7 +416,7 @@ module rv32i_3stage_cpu (
             ex_wb.rd_addr    <= rd_addr;
             ex_wb.opcode     <= opcode;
             ex_wb.funct3     <= funct3;
-            ex_wb.reg_write  <= reg_write_candidate;
+            ex_wb.reg_write  <= reg_write_commit;
         end
     end
 

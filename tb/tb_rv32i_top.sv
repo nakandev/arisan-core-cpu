@@ -14,7 +14,10 @@ module tb_rv32i_top #(
     output logic [31:0] rd_out,
     output logic [31:0] gp_reg_out,
     output logic [31:0] pc_ex_out,
-    output logic [31:0] inst_ex_out
+    output logic [31:0] inst_ex_out,
+    output logic        st_valid,
+    output logic [31:0] st_addr,
+    output logic [31:0] st_data
 );
 
     // AHB-Lite インターフェースインスタンス
@@ -33,6 +36,9 @@ module tb_rv32i_top #(
         .clk       (clk),
         .rst_n     (rst_n),
         .ecall_out (ecall_out),
+        .irq_ext   (1'b0),
+        .irq_timer (1'b0),
+        .irq_sw    (1'b0),
         .ahb_i     (if_imem.lite_master),
         .ahb_d     (if_dmem.lite_master)
     );
@@ -107,6 +113,11 @@ module tb_rv32i_top #(
     assign gp_reg_out  = u_dut.u_cpu.rf[3];     // x3 (gp): riscv-tests のテスト番号/合否
     assign pc_ex_out   = u_dut.u_cpu.if_ex.pc;
     assign inst_ex_out = u_dut.u_cpu.if_ex.inst;
+
+    // CPU が発行するストア (tohost 監視用)
+    assign st_valid = u_dut.u_cpu.dmem_we && !u_dut.u_cpu.stall;
+    assign st_addr  = u_dut.u_cpu.dmem_addr;
+    assign st_data  = u_dut.u_cpu.dmem_wdata;
 
     // バイナリロード用タスク（C++からDPIまたは階層経由で呼び出し可能）
     export "DPI-C" function dpi_clear_mem;

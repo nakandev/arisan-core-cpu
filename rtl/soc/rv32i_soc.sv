@@ -17,6 +17,9 @@ module rv32i_soc #(
     output logic ecall_out
 );
 
+    logic uart_hresp;
+    logic uart_irq;
+
     ahb_if #(.AW(32), .DW(32)) if_i    (.HCLK(clk), .HRESETn(rst_n)); // CPU 命令バス
     ahb_if #(.AW(32), .DW(32)) if_d    (.HCLK(clk), .HRESETn(rst_n)); // CPU データバス
     ahb_if #(.AW(32), .DW(32)) if_ram  (.HCLK(clk), .HRESETn(rst_n)); // RAM データポート
@@ -29,6 +32,9 @@ module rv32i_soc #(
         .clk       (clk),
         .rst_n     (rst_n),
         .ecall_out (ecall_out),
+        .irq_ext   (uart_irq),
+        .irq_timer (1'b0),
+        .irq_sw    (1'b0),
         .ahb_i     (if_i.lite_master),
         .ahb_d     (if_d.lite_master)
     );
@@ -47,8 +53,6 @@ module rv32i_soc #(
         .m_uart (if_uart)
     );
 
-    logic uart_hresp;
-    logic uart_irq;
 
     ahblite_uart #(
         .CLK_HZ (CLK_HZ),

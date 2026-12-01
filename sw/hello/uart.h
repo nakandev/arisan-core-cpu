@@ -14,6 +14,9 @@
 #define UART_ST_TX_IDLE   (1u << 1)
 #define UART_ST_RX_VALID  (1u << 2)
 
+#define UART_CTRL_TX_IRQ_EN (1u << 0)
+#define UART_CTRL_RX_IRQ_EN (1u << 1)
+
 void uart_putc(char c);
 int  uart_getc(void);
 void uart_puts(const char *s);

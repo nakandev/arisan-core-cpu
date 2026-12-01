@@ -5,6 +5,7 @@ set part xc7a100tcsg324-1
 
 set srcs [list \
     $root/rtl/interface/ahb_if.sv \
+    $root/rtl/core/rv32i_csr.sv \
     $root/rtl/core/rv32i_3stage_cpu.sv \
     $root/rtl/ahbif/rv32i_ahb_bridge.sv \
     $root/rtl/ahbif/rv32i_ahb_top.sv \

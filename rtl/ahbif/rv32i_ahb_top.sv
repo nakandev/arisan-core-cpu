@@ -2,6 +2,9 @@ module rv32i_ahb_top (
     input logic clk,
     input logic rst_n,
     output logic ecall_out,
+    input  logic irq_ext,
+    input  logic irq_timer,
+    input  logic irq_sw,
 
     // AHB Master Interfaces
     ahb_if.lite_master ahb_i,
@@ -30,7 +33,10 @@ module rv32i_ahb_top (
         .dmem_re    (dmem_re),
         .dmem_be    (dmem_be),
         .dmem_size  (dmem_size),
-        .ecall_out  (ecall_out)
+        .ecall_out  (ecall_out),
+        .irq_ext    (irq_ext),
+        .irq_timer  (irq_timer),
+        .irq_sw     (irq_sw)
     );
 
     // AHB Bridge インスタンス

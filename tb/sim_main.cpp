@@ -149,6 +149,8 @@ int main(int argc, char** argv) {
     uint64_t max_cycles  = 100000;
     bool enable_vcd      = false;
     bool debug_mode = false;
+    bool use_tohost = false;
+    uint32_t tohost_addr = 0;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -161,6 +163,10 @@ int main(int argc, char** argv) {
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 vcd_path = argv[++i];
             }
+        }
+        else if (arg == "--tohost" && i + 1 < argc) {
+            use_tohost = true;
+            tohost_addr = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 0));
         }
         else if (arg == "-d" || arg == "--debug") {
             debug_mode = true;
@@ -215,6 +221,15 @@ int main(int argc, char** argv) {
 
     for (; cycle < max_cycles; ++cycle) {
         tick(0);
+
+        // tohost へのストアで終了判定 (1: PASS, それ以外: (test#<<1)|1)
+        if (use_tohost && top->st_valid && top->st_addr == tohost_addr) {
+            gp_val = top->st_data;
+            finished = true;
+            passed = (gp_val == 1u);
+            break;
+        }
+
         tick(1);
 
         if (debug_mode) {
@@ -224,7 +239,7 @@ int main(int argc, char** argv) {
         }
 
         // ecall 検出時に合否を判定（riscv-tests規約: gp(x3) == 1 で PASS）
-        if (top->ecall_out) {
+        if (!use_tohost && top->ecall_out) {
             // 直前命令 (addi x3, x0, 1) の WB 書き込み完了を1サイクル待つ
             tick(0);
             tick(1);

@@ -1,9 +1,9 @@
 CROSS   ?= riscv64-unknown-elf
-CFLAGS  := -march=rv32i -mabi=ilp32 -O2 -Wall -ffreestanding -nostdlib -nostartfiles -static -mno-relax
+CFLAGS  := -march=rv32i_zicsr -mabi=ilp32 -O2 -Wall -ffreestanding -nostdlib -nostartfiles -static -mno-relax
 
 all: hello.hex
 
-hello.elf: crt0.S main.c uart.c uart.h link.ld
+hello.elf: crt0.S main.c uart.c uart.h csr.h link.ld
 	$(CROSS)-gcc $(CFLAGS) -T link.ld -o $@ crt0.S main.c uart.c
 
 hello.bin: hello.elf

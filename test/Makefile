@@ -16,11 +16,13 @@ SIM_BIN          ?= $(BUILD_DIR)/obj_dir/Vtb_rv32i_top
 VERILATOR_W_FLAGS += -Wno-DECLFILENAME -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC
 
 MAX_CYCLES       ?= 200000
+TEST_GLOB        ?= rv32ui-p-*
 JOBS             ?= $(shell nproc 2>/dev/null || echo 4)
 
 # RTL / TB ソース一覧
 SV_SRCS := \
 	$(CURDIR)/../rtl/interface/ahb_if.sv \
+	$(CURDIR)/../rtl/core/rv32i_csr.sv \
 	$(CURDIR)/../rtl/core/rv32i_3stage_cpu.sv \
 	$(CURDIR)/../rtl/ahbif/rv32i_ahb_bridge.sv \
 	$(CURDIR)/../rtl/ahbif/rv32i_ahb_top.sv \
@@ -33,7 +35,11 @@ CPP_SRCS := $(CURDIR)/../tb/sim_main.cpp
 LINK_LD           := $(RISCV_TESTS_DIR)/env/p/link.ld
 LINK_PATCH_STAMP  := $(BUILD_DIR)/.link_ld_0x0.done
 
-.PHONY: all sim patch-link-ld riscv-tests-build bins test-rv32ui soc-hex soc-sim clean distclean
+# M-mode トラップ/CSR テスト (一部は U/S モードや PMP 等が必要なため対象外)
+test-rv32mi:
+	$(MAKE) test-rv32ui TEST_GLOB='rv32mi-p-*'
+
+.PHONY: all sim patch-link-ld riscv-tests-build bins test-rv32ui test-rv32mi soc-hex soc-sim clean distclean
 
 all: test-rv32ui
 
@@ -79,7 +85,7 @@ $(LINK_PATCH_STAMP): $(LINK_LD) | $(BUILD_DIR)
 bins: riscv-tests-build
 	@mkdir -p $(BIN_DIR)
 	@count=0; \
-	for elf in $(RISCV_TESTS_DIR)/isa/rv32ui-p-*; do \
+	for elf in $(RISCV_TESTS_DIR)/isa/rv32ui-p-* $(RISCV_TESTS_DIR)/isa/rv32mi-p-*; do \
 		case "$$elf" in *.dump) continue ;; esac; \
 		[ -f "$$elf" ] || continue; \
 		name=$$(basename "$$elf"); \
@@ -93,12 +99,13 @@ bins: riscv-tests-build
 test-rv32ui: sim bins
 	@mkdir -p $(LOG_DIR)
 	@pass=0; fail=0; total=0; failed_list=""; \
-	for bin in $(BIN_DIR)/rv32ui-p-*.bin; do \
+	for bin in $(BIN_DIR)/$(TEST_GLOB).bin; do \
 		[ -f "$$bin" ] || continue; \
 		total=$$((total + 1)); \
 		name=$$(basename "$$bin" .bin); \
 		log_file="$(LOG_DIR)/$${name}.log"; \
-		if $(SIM_BIN) --bin "$$bin" --max-cycles $(MAX_CYCLES) > "$$log_file" 2>&1; then \
+		tohost=$$($(CROSS)-nm "$(RISCV_TESTS_DIR)/isa/$$name" | awk '$$3 == "tohost" {print "0x" $$1}'); \
+		if $(SIM_BIN) --bin "$$bin" --max-cycles $(MAX_CYCLES) $${tohost:+--tohost $$tohost} > "$$log_file" 2>&1; then \
 			pass=$$((pass + 1)); \
 			printf "PASS  %-24s %s\n" "$$name" "$$(cat "$$log_file")"; \
 		else \
@@ -119,6 +126,7 @@ SOC_BUILD_DIR := $(BUILD_DIR)/soc
 SOC_HEX       := $(CURDIR)/../sw/hello/hello.hex
 SOC_SRCS := \
 	$(CURDIR)/../rtl/interface/ahb_if.sv \
+	$(CURDIR)/../rtl/core/rv32i_csr.sv \
 	$(CURDIR)/../rtl/core/rv32i_3stage_cpu.sv \
 	$(CURDIR)/../rtl/ahbif/rv32i_ahb_bridge.sv \
 	$(CURDIR)/../rtl/ahbif/rv32i_ahb_top.sv \
