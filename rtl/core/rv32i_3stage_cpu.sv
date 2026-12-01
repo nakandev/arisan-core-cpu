@@ -96,13 +96,9 @@ module rv32i_3stage_cpu (
     logic if_ex_valid;
 
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+        if (!rst_n || flush_if_ex || (kill_fetch && !stall)) begin
             if_ex.pc    <= 32'h0000_0000;
             if_ex.inst  <= 32'h0000_0013; // NOP (addi x0, x0, 0)
-            if_ex_valid <= 1'b0;
-        end else if (flush_if_ex || (kill_fetch && !stall)) begin
-            if_ex.pc    <= 32'h0000_0000;
-            if_ex.inst  <= 32'h0000_0013;
             if_ex_valid <= 1'b0;
         end else if (!stall) begin
             if_ex.pc    <= fetch_pc;
