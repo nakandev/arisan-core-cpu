@@ -20,7 +20,7 @@ JOBS             ?= $(shell nproc 2>/dev/null || echo 4)
 
 # RTL / TB ソース一覧
 SV_SRCS := \
-	$(CURDIR)/../../../interface/ahb/ahb_if.sv \
+	$(CURDIR)/../rtl/interface/ahb_if.sv \
 	$(CURDIR)/../rtl/core/rv32i_3stage_cpu.sv \
 	$(CURDIR)/../rtl/ahbif/rv32i_ahb_bridge.sv \
 	$(CURDIR)/../rtl/ahbif/rv32i_ahb_top.sv \
