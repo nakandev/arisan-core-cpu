@@ -14,7 +14,8 @@ module rv32i_soc #(
     input  logic rst_n,
     input  logic uart_rxd,
     output logic uart_txd,
-    output logic ecall_out
+    output logic ecall_out,
+    output logic [3:0] dbg
 );
 
     logic uart_hresp;
@@ -32,6 +33,7 @@ module rv32i_soc #(
         .clk       (clk),
         .rst_n     (rst_n),
         .ecall_out (ecall_out),
+        .dbg       (dbg),
         .irq_ext   (uart_irq),
         .irq_timer (1'b0),
         .irq_sw    (1'b0),

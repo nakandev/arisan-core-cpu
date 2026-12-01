@@ -16,6 +16,7 @@ module rv32i_3stage_cpu (
     output logic [3:0]  dmem_be,
     output logic [2:0]  dmem_size,
     output logic        ecall_out,
+    output logic [3:0]  dbg,
 
     // 割り込み入力 (レベル)
     input  logic        irq_ext,
@@ -366,6 +367,17 @@ module rv32i_3stage_cpu (
     assign dmem_re    = is_load  && !ex_trap;   // LOAD命令時のみ高値 (トラップ時は抑止)
     assign dmem_size  = ((opcode == 7'b0100011) || (opcode == 7'b0000011)) ? {1'b0, funct3[1:0]} : 3'b010;
     assign ecall_out  = if_ex_valid && is_ecall;
+
+    // 実機デバッグ用の sticky フラグ: valid / CSR命令デコード / CSR書込 / トラップ
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) dbg <= 4'b0000;
+        else begin
+            if (if_ex_valid)                                            dbg[0] <= 1'b1;
+            if (is_csr)                                                 dbg[1] <= 1'b1;
+            if (if_ex_valid && is_csr && !ex_trap && ex_commit && csr_write_en) dbg[2] <= 1'b1;
+            if (ex_trap)                                                dbg[3] <= 1'b1;
+        end
+    end
 
     always_comb begin
         if (is_store && !ex_trap) begin
