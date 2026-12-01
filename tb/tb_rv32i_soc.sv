@@ -82,6 +82,8 @@ module tb_rv32i_soc #(
         wait_text("Hello, Arisan!\r\n0x12345678\r\n", 200_000);
 
         $display("[INFO] エコー");
+        // wfi ループで待機中の CPU に割り込みが入るケース
+        repeat (20_003) @(posedge clk);
         send_serial("A");
         wait_text("A", BIT_CLKS * 40);
         send_serial("z");
