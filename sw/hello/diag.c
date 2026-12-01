@@ -26,6 +26,26 @@ int main(void)
 {
     uart_puts("DIAG start\r\n");
 
+    // --- CSR 書き込み経路のプローブ ---
+    uint32_t i0 = csr_read(minstret);
+    uint32_t i1 = csr_read(minstret);
+    uint32_t c0 = csr_read(mcycle);
+    uint32_t c1 = csr_read(mcycle);
+    print_kv("instret d=", i1 - i0);          // 1 が期待値 (0 なら EX 命令が無効扱い)
+    print_kv("mcycle  d=", c1 - c0);
+
+    csr_write(mscratch, 0xA5A5A5A5u);
+    print_kv("mscratch=", csr_read(mscratch)); // 0xA5A5A5A5 が期待値
+    __asm__ volatile ("csrwi mscratch, 5");
+    print_kv("mscr(imm)", csr_read(mscratch)); // 0x00000005 が期待値
+    uint32_t old;
+    __asm__ volatile ("csrrw %0, mscratch, %1" : "=r"(old) : "r"(0x55u));
+    print_kv("csrrw old", old);
+    print_kv("mscr(rw) ", csr_read(mscratch)); // 0x00000055 が期待値
+    print_kv("mcause  =", csr_read(mcause));
+    print_kv("mepc    =", csr_read(mepc));
+    print_kv("mtval   =", csr_read(mtval));
+
     csr_write(mtvec, (uint32_t)trap_handler);
     UART_CTRL = UART_CTRL_RX_IRQ_EN;
     csr_set(mie, MIE_MEIE);
