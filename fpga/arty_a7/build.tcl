@@ -1,6 +1,6 @@
 # 使い方: build ディレクトリ内で hello.hex を置いて
 #   vivado -mode batch -source ../build.tcl
-set root [file normalize [file join [file dirname [info script]] ../../..]]
+set root [file normalize [file join [file dirname [info script]] ../..]]
 set part xc7a100tcsg324-1
 
 set srcs [list \
