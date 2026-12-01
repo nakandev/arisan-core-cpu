@@ -2,7 +2,6 @@ module rv32i_ahb_top (
     input logic clk,
     input logic rst_n,
     output logic ecall_out,
-    output logic [3:0] dbg,
     input  logic irq_ext,
     input  logic irq_timer,
     input  logic irq_sw,
@@ -35,7 +34,6 @@ module rv32i_ahb_top (
         .dmem_be    (dmem_be),
         .dmem_size  (dmem_size),
         .ecall_out  (ecall_out),
-        .dbg        (dbg),
         .irq_ext    (irq_ext),
         .irq_timer  (irq_timer),
         .irq_sw     (irq_sw)

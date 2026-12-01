@@ -27,8 +27,7 @@ module tb_rv32i_soc #(
         .rst_n     (rst_n),
         .uart_rxd  (uart_rxd),
         .uart_txd  (uart_txd),
-        .ecall_out (ecall_out),
-        .dbg       ()
+        .ecall_out (ecall_out)
     );
 
     // --- 送信モニタ ---

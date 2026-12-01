@@ -16,7 +16,6 @@ module rv32i_3stage_cpu (
     output logic [3:0]  dmem_be,
     output logic [2:0]  dmem_size,
     output logic        ecall_out,
-    output logic [3:0]  dbg,
 
     // 割り込み入力 (レベル)
     input  logic        irq_ext,
@@ -368,34 +367,6 @@ module rv32i_3stage_cpu (
     assign dmem_re    = is_load  && !ex_trap;   // LOAD命令時のみ高値 (トラップ時は抑止)
     assign dmem_size  = ((opcode == 7'b0100011) || (opcode == 7'b0000011)) ? {1'b0, funct3[1:0]} : 3'b010;
     assign ecall_out  = if_ex_valid && is_ecall;
-
-    // 実機デバッグ用: 最初のトラップの cause / PC を LED に順番表示 (約1.1秒ごと)
-    // 順序: 1111(区切り) -> cause -> pc[5:2] -> pc[9:6] -> (繰り返し)。トラップ前は 0000
-    logic        dbg_trapped;
-    logic [3:0]  dbg_cause;
-    logic [9:2]  dbg_pc;
-    logic [27:0] dbg_cnt;
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            dbg_trapped <= 1'b0; dbg_cause <= 4'd0; dbg_pc <= 8'd0; dbg_cnt <= 28'd0;
-        end else begin
-            dbg_cnt <= dbg_cnt + 1'b1;
-            if (ex_trap && !dbg_trapped) begin
-                dbg_trapped <= 1'b1;
-                dbg_cause   <= trap_cause[3:0];
-                dbg_pc      <= if_ex.pc[9:2];
-            end
-        end
-    end
-    always_comb begin
-        if (!dbg_trapped) dbg = 4'b0000;
-        else case (dbg_cnt[27:26])
-            2'd0:    dbg = 4'b1111;
-            2'd1:    dbg = dbg_cause;
-            2'd2:    dbg = dbg_pc[5:2];
-            default: dbg = dbg_pc[9:6];
-        endcase
-    end
 
     always_comb begin
         if (is_store && !ex_trap) begin

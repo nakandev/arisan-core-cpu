@@ -36,7 +36,6 @@ module tb_rv32i_top #(
         .clk       (clk),
         .rst_n     (rst_n),
         .ecall_out (ecall_out),
-        .dbg       (),
         .irq_ext   (1'b0),
         .irq_timer (1'b0),
         .irq_sw    (1'b0),

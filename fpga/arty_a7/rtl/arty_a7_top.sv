@@ -40,7 +40,6 @@ module arty_a7_top #(
     wire rst_n = rst_sync[2];
 
     logic ecall_out;
-    logic [3:0] dbg;
 
     rv32i_soc #(
         .CLK_HZ    (30_000_000),
@@ -52,11 +51,9 @@ module arty_a7_top #(
         .rst_n     (rst_n),
         .uart_rxd  (uart_txd_in),
         .uart_txd  (uart_rxd_out),
-        .ecall_out (ecall_out),
-        .dbg       (dbg)
+        .ecall_out (ecall_out)
     );
 
-    // 一時デバッグ: LD4=if_ex_valid, LD5=CSR命令デコード, LD6=CSR書込, LD7=トラップ
-    assign led = dbg;
+    assign led = {1'b0, locked, ecall_out, rst_n};
 
 endmodule
