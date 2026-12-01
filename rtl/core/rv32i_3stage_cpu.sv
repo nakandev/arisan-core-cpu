@@ -140,7 +140,8 @@ module rv32i_3stage_cpu (
 
     always_comb begin
         case (opcode)
-            7'b0010011, 7'b0000011, 7'b0110111, 7'b0010111: alu_operand_b = imm_i; // OP-IMM, Load, LUI, AUIPC
+            7'b0010011, 7'b0000011: alu_operand_b = imm_i;                        // OP-IMM, Load
+            7'b0110111, 7'b0010111: alu_operand_b = imm_u;                        // LUI, AUIPC
             7'b0100011: alu_operand_b = imm_s;                                    // Store
             default:    alu_operand_b = ex_rs2_data;                              // OP, Branch
         endcase
