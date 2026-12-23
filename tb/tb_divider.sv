@@ -74,12 +74,12 @@ module tb_divider;
                 irq_sw = 0;
                 clear_irq = 0;
             end
-            if (dut.div_active && dut.div_steps == 2'd1 && !injected) begin
+            if (dut.div_active && dut.div_steps == 3'd1 && !injected) begin
                 stall = 1;
                 stall_cycles = 2;
                 irq_sw = 1;
                 injected = 1;
-            end else if (dut.div_active && dut.div_steps == 2'd3 &&
+            end else if (dut.div_active && dut.div_steps == 3'd7 &&
                          completed == 1 && !injected_final) begin
                 stall = 1;
                 stall_cycles = 2;
@@ -100,7 +100,7 @@ module tb_divider;
             if (dut.is_div && !stall && !dut.ex_trap) begin
                 div_cycles++;
                 if (dut.ex_commit) begin
-                    if (div_cycles != 4)
+                    if (div_cycles != 8)
                         $fatal(1, "division took %0d enabled cycles", div_cycles);
                     div_cycles = 0;
                     completed++;
@@ -154,7 +154,7 @@ module tb_divider;
                     dut.rf[4] != 15 || dut.rf[5] != 2 || dut.rf[12] != 1 ||
                     dut.u_csr.minstret_q != 64'd12)
                     $fatal(1, "interrupt-before-division result incorrect");
-                $display("PASS divider: 4 cycles, reset, stalls, forwarding and interrupts");
+                $display("PASS divider: 8 cycles, reset, stalls, forwarding and interrupts");
                 $finish;
             end
         end

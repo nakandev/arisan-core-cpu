@@ -179,7 +179,7 @@ module rv32i_3stage_cpu (
     wire is_wfi    = (if_ex.inst == 32'h1050_0073);
 
     logic [31:0] alu_operand_a, alu_operand_b;
-    logic [31:0] alu_result;
+    logic [31:0] alu_result, mem_addr;
     logic        ex_illegal;
     logic [31:0] csr_rdata;
     logic        csr_exists, csr_read_only;
@@ -222,8 +222,8 @@ module rv32i_3stage_cpu (
     logic [3:0]  ex_exc_cause;
     logic [31:0] ex_exc_tval;
 
-    wire misal_ls = (funct3[1:0] == 2'b10) ? (alu_result[1:0] != 2'b00) :
-                    (funct3[1:0] == 2'b01) ? alu_result[0] : 1'b0;
+    wire misal_ls = (funct3[1:0] == 2'b10) ? (mem_addr[1:0] != 2'b00) :
+                    (funct3[1:0] == 2'b01) ? mem_addr[0] : 1'b0;
 
     always_comb begin
         ex_exc       = 1'b0;
@@ -239,9 +239,9 @@ module rv32i_3stage_cpu (
             end else if (ex_br_taken && ex_br_target[1]) begin
                 ex_exc = 1'b1; ex_exc_cause = 4'd0; ex_exc_tval = ex_br_target;
             end else if (is_load && misal_ls) begin
-                ex_exc = 1'b1; ex_exc_cause = 4'd4; ex_exc_tval = alu_result;
+                ex_exc = 1'b1; ex_exc_cause = 4'd4; ex_exc_tval = mem_addr;
             end else if (is_store && misal_ls) begin
-                ex_exc = 1'b1; ex_exc_cause = 4'd6; ex_exc_tval = alu_result;
+                ex_exc = 1'b1; ex_exc_cause = 4'd6; ex_exc_tval = mem_addr;
             end
         end
     end
@@ -318,16 +318,16 @@ module rv32i_3stage_cpu (
     wire is_op_m = (opcode == 7'b0110011) && (funct7 == 7'b0000001);
     wire is_div = if_ex_valid && is_op_m && funct3[2];
     logic [63:0] mul_u_result, mul_ss_result, mul_su_result;
-    logic [1:0]  div_steps;
+    logic [2:0]  div_steps;
     logic [31:0] div_quotient, div_remainder, div_divisor;
     logic        div_neg_quotient, div_neg_remainder, div_by_zero;
     logic [31:0] div_next_quotient, div_next_remainder;
     logic [31:0] div_step_divisor, div_result;
     logic [32:0] div_trial;
 
-    assign pipeline_hold = is_div && !ex_trap && (!div_active || div_steps != 2'd3);
+    assign pipeline_hold = is_div && !ex_trap && (!div_active || div_steps != 3'd7);
 
-    // 1サイクルに復元型除算を8段進める。商レジスタは未処理の被除数も保持する。
+    // 1サイクルに復元型除算を4段進める。商レジスタは未処理の被除数も保持する。
     always_comb begin
         div_next_quotient = div_active ? div_quotient :
                             ((!funct3[0]) ? abs32(ex_rs1_data) : ex_rs1_data);
@@ -335,7 +335,7 @@ module rv32i_3stage_cpu (
         div_step_divisor = div_active ? div_divisor :
                            ((!funct3[0]) ? abs32(ex_rs2_data) : ex_rs2_data);
         div_trial = 33'd0;
-        for (int i = 0; i < 8; i++) begin
+        for (int i = 0; i < 4; i++) begin
             div_trial = {div_next_remainder, div_next_quotient[31]};
             div_next_quotient = {div_next_quotient[30:0], 1'b0};
             if (div_trial >= {1'b0, div_step_divisor}) begin
@@ -349,7 +349,7 @@ module rv32i_3stage_cpu (
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             div_active        <= 1'b0;
-            div_steps         <= 2'd0;
+            div_steps         <= 3'd0;
             div_quotient      <= 32'd0;
             div_remainder     <= 32'd0;
             div_divisor       <= 32'd0;
@@ -360,15 +360,15 @@ module rv32i_3stage_cpu (
             if (is_div && !ex_trap) begin
                 if (!div_active) begin
                     div_active        <= 1'b1;
-                    div_steps         <= 2'd1;
+                    div_steps         <= 3'd1;
                     div_divisor       <= div_step_divisor;
                     div_neg_quotient  <= !funct3[0] && (ex_rs1_data[31] ^ ex_rs2_data[31]);
                     div_neg_remainder <= !funct3[0] && ex_rs1_data[31];
                     div_by_zero       <= (ex_rs2_data == 32'd0);
-                end else if (div_steps == 2'd3) begin
+                end else if (div_steps == 3'd7) begin
                     div_active <= 1'b0;
                 end else begin
-                    div_steps <= div_steps + 2'd1;
+                    div_steps <= div_steps + 3'd1;
                 end
                 div_quotient  <= div_next_quotient;
                 div_remainder <= div_next_remainder;
@@ -450,7 +450,7 @@ module rv32i_3stage_cpu (
                     endcase
                 end
             end
-            7'b0000011, 7'b0100011: alu_result = alu_operand_a + alu_operand_b; // Load/Store address
+            7'b0000011, 7'b0100011: alu_result = mem_addr;                     // Load/Store address
             7'b1110011: alu_result = csr_rdata;                                 // CSR 読み出し値
             default: alu_result = 32'd0;
         endcase
@@ -493,7 +493,8 @@ module rv32i_3stage_cpu (
     assign ex_target_pc   = ex_trap ? trap_vec : (ex_mret ? csr_mepc : ex_br_target);
 
     // データメモリ制御線 (EXステージ出力)
-    assign dmem_addr  = alu_result;
+    assign mem_addr   = ex_rs1_data + (is_store ? imm_s : imm_i);
+    assign dmem_addr  = mem_addr;
     assign dmem_wdata = ex_rs2_data;
     assign dmem_we    = is_store && !ex_trap;   // STORE命令時のみ高値 (トラップ時は抑止)
     assign dmem_re    = is_load  && !ex_trap;   // LOAD命令時のみ高値 (トラップ時は抑止)
@@ -503,8 +504,8 @@ module rv32i_3stage_cpu (
     always_comb begin
         if (is_store && !ex_trap) begin
             case (funct3[1:0])
-                2'b00:   dmem_be = 4'b0001 << alu_result[1:0]; // SB
-                2'b01:   dmem_be = 4'b0011 << alu_result[1:0]; // SH
+                2'b00:   dmem_be = 4'b0001 << mem_addr[1:0]; // SB
+                2'b01:   dmem_be = 4'b0011 << mem_addr[1:0]; // SH
                 2'b10:   dmem_be = 4'b1111;                    // SW
                 default: dmem_be = 4'b0000;
             endcase
