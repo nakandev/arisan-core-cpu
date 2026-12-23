@@ -9,7 +9,7 @@ cmd=(verilator
 )
 "${cmd[@]}"
 
-riscv32-unknown-elf-gcc -march=rv32i -mabi=ilp32 -nostdlib -nostartfiles \
+riscv32-unknown-elf-gcc -march=rv32im_zicsr -mabi=ilp32 -nostdlib -nostartfiles \
   -Ttext=0x00000000 smoke.S -o smoke.elf
 riscv32-unknown-elf-objcopy -O binary smoke.elf smoke.bin
 riscv32-unknown-elf-objdump -d smoke.elf -M no-aliases,numeric > smoke.dis

@@ -39,12 +39,24 @@ LINK_PATCH_STAMP  := $(BUILD_DIR)/.link_ld_0x0.done
 test-rv32mi:
 	$(MAKE) test-rv32ui TEST_GLOB='rv32mi-p-*'
 
-.PHONY: all sim patch-link-ld riscv-tests-build bins test-rv32ui test-rv32mi soc-hex soc-sim clean distclean
+# rv32um-p-* は MUL/DIV/REM を含む標準M拡張テスト
+test-rv32m:
+	$(MAKE) test-rv32ui TEST_GLOB='rv32um-p-*'
+
+.PHONY: all sim patch-link-ld riscv-tests-build bins test-rv32ui test-rv32mi test-rv32m test-divider soc-hex soc-sim clean distclean
 
 all: test-rv32ui
 
 # 1. Verilator テストベンチのビルド
 sim: $(SIM_BIN)
+
+test-divider:
+	$(VERILATOR) --binary --timing --Mdir $(BUILD_DIR)/divider \
+		--top-module tb_divider $(VERILATOR_W_FLAGS) \
+		$(CURDIR)/../rtl/core/rv32i_csr.sv \
+		$(CURDIR)/../rtl/core/rv32i_3stage_cpu.sv \
+		$(CURDIR)/../tb/tb_divider.sv
+	$(BUILD_DIR)/divider/Vtb_divider
 
 $(SIM_BIN): $(SV_SRCS) $(CPP_SRCS)
 	@mkdir -p $(BUILD_DIR)
@@ -85,7 +97,7 @@ $(LINK_PATCH_STAMP): $(LINK_LD) | $(BUILD_DIR)
 bins: riscv-tests-build
 	@mkdir -p $(BIN_DIR)
 	@count=0; \
-	for elf in $(RISCV_TESTS_DIR)/isa/rv32ui-p-* $(RISCV_TESTS_DIR)/isa/rv32mi-p-*; do \
+	for elf in $(RISCV_TESTS_DIR)/isa/rv32ui-p-* $(RISCV_TESTS_DIR)/isa/rv32mi-p-* $(RISCV_TESTS_DIR)/isa/rv32um-p-*; do \
 		case "$$elf" in *.dump) continue ;; esac; \
 		[ -f "$$elf" ] || continue; \
 		name=$$(basename "$$elf"); \

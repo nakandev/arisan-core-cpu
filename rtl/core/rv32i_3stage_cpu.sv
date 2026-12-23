@@ -6,6 +6,7 @@ module rv32i_3stage_cpu (
     output logic [31:0] imem_addr,
     input  logic [31:0] imem_rdata,
     input  logic        stall,
+    output logic        pipeline_hold,
 
     // データメモリ インターフェース
     output logic [31:0] dmem_addr,
@@ -28,6 +29,7 @@ module rv32i_3stage_cpu (
     // =========================================================================
     logic [31:0] pc, pc_next;
     logic        flush_if_ex;
+    wire         pipeline_stall = stall || pipeline_hold;
 
     // 分岐/ジャンプ信号 (EXステージからフィードバック)
     logic        ex_take_branch;
@@ -46,13 +48,13 @@ module rv32i_3stage_cpu (
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             pc <= 32'h0000_0000;
-        end else if (!stall) begin
+        end else if (!pipeline_stall) begin
             pc <= pc_next;
         end
     end
 
     assign imem_addr   = pc;
-    assign flush_if_ex = ex_take_branch && !stall; // ストール中はフラッシュを保持
+    assign flush_if_ex = ex_take_branch && !pipeline_stall;
 
     // IF段: imem_rdata と対応するアドレスを1サイクル保持
     logic [31:0] fetch_pc;
@@ -60,7 +62,7 @@ module rv32i_3stage_cpu (
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             fetch_pc <= 32'h0000_0000;
-        end else if (!stall) begin
+        end else if (!pipeline_stall) begin
             fetch_pc <= pc;
         end
     end
@@ -80,7 +82,7 @@ module rv32i_3stage_cpu (
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             kill_fetch <= 1'b0;
-        end else if (!stall) begin
+        end else if (!pipeline_stall) begin
             kill_fetch <= ex_take_branch;
         end
     end
@@ -89,7 +91,7 @@ module rv32i_3stage_cpu (
     logic fetch_v;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) fetch_v <= 1'b0;
-        else if (!stall) fetch_v <= 1'b1;
+        else if (!pipeline_stall) fetch_v <= 1'b1;
     end
 
     // EX ステージの命令が有効(バブルでない)か。割り込み受付や minstret に使う
@@ -97,11 +99,11 @@ module rv32i_3stage_cpu (
 
     // flush と同じ同期制御にそろえる (非同期リセットと混在させると Vivado が誤合成する)
     always_ff @(posedge clk) begin
-        if (!rst_n || flush_if_ex || (kill_fetch && !stall)) begin
+        if (!rst_n || flush_if_ex || (kill_fetch && !pipeline_stall)) begin
             if_ex.pc    <= 32'h0000_0000;
             if_ex.inst  <= 32'h0000_0013; // NOP (addi x0, x0, 0)
             if_ex_valid <= 1'b0;
-        end else if (!stall) begin
+        end else if (!pipeline_stall) begin
             if_ex.pc    <= fetch_pc;
             if_ex.inst  <= fetch_v ? imem_rdata : 32'h0000_0013;
             if_ex_valid <= fetch_v;
@@ -199,6 +201,7 @@ module rv32i_3stage_cpu (
             OP_OP: begin
                 if (funct7 == 7'b0000000)      ex_illegal = 1'b0;
                 else if (funct7 == 7'b0100000) ex_illegal = (funct3 != 3'b000) && (funct3 != 3'b101);
+                else if (funct7 == 7'b0000001) ex_illegal = 1'b0;
                 else                           ex_illegal = 1'b1;
             end
             OP_MISC:   ex_illegal = (funct3 > 3'b001);
@@ -245,8 +248,9 @@ module rv32i_3stage_cpu (
 
     logic        csr_irq_take;
     logic [31:0] csr_irq_cause, csr_mtvec, csr_mepc;
+    logic        div_active;
 
-    wire ex_irq  = if_ex_valid && csr_irq_take;
+    wire ex_irq  = if_ex_valid && csr_irq_take && !div_active;
     wire ex_trap = ex_irq || ex_exc;
     wire ex_mret = if_ex_valid && is_mret && !ex_trap;
 
@@ -255,7 +259,7 @@ module rv32i_3stage_cpu (
     wire [31:0] trap_vec   = {csr_mtvec[31:2], 2'b00} +
                              ((ex_irq && csr_mtvec[0]) ? {25'd0, csr_irq_cause[4:0], 2'b00} : 32'd0);
 
-    wire ex_commit = !stall;
+    wire ex_commit = !pipeline_stall;
 
     rv32i_csr u_csr (
         .clk         (clk),
@@ -286,6 +290,111 @@ module rv32i_3stage_cpu (
     logic signed [31:0] sra_result; // 三項演算子内で混在すると論理シフトになるため分離
     assign sra_result = $signed(alu_operand_a) >>> alu_operand_b[4:0];
 
+    function automatic [31:0] abs32(input logic [31:0] value);
+        begin
+            abs32 = value[31] ? (~value + 32'd1) : value;
+        end
+    endfunction
+
+    function automatic [63:0] neg64(input logic [63:0] value);
+        begin
+            neg64 = ~value + 64'd1;
+        end
+    endfunction
+
+    // 32 x 32 の符号なし乗算。低32ビットと各符号付き高32ビットを生成する。
+    function automatic [63:0] mul_u32(input logic [31:0] lhs, rhs);
+        integer i;
+        logic [63:0] acc;
+        begin
+            acc = 64'd0;
+            for (i = 0; i < 32; i = i + 1)
+                if (rhs[i])
+                    acc = acc + ({32'd0, lhs} << i);
+            mul_u32 = acc;
+        end
+    endfunction
+
+    wire is_op_m = (opcode == 7'b0110011) && (funct7 == 7'b0000001);
+    wire is_div = if_ex_valid && is_op_m && funct3[2];
+    logic [63:0] mul_u_result, mul_ss_result, mul_su_result;
+    logic [1:0]  div_steps;
+    logic [31:0] div_quotient, div_remainder, div_divisor;
+    logic        div_neg_quotient, div_neg_remainder, div_by_zero;
+    logic [31:0] div_next_quotient, div_next_remainder;
+    logic [31:0] div_step_divisor, div_result;
+    logic [32:0] div_trial;
+
+    assign pipeline_hold = is_div && !ex_trap && (!div_active || div_steps != 2'd3);
+
+    // 1サイクルに復元型除算を8段進める。商レジスタは未処理の被除数も保持する。
+    always_comb begin
+        div_next_quotient = div_active ? div_quotient :
+                            ((!funct3[0]) ? abs32(ex_rs1_data) : ex_rs1_data);
+        div_next_remainder = div_active ? div_remainder : 32'd0;
+        div_step_divisor = div_active ? div_divisor :
+                           ((!funct3[0]) ? abs32(ex_rs2_data) : ex_rs2_data);
+        div_trial = 33'd0;
+        for (int i = 0; i < 8; i++) begin
+            div_trial = {div_next_remainder, div_next_quotient[31]};
+            div_next_quotient = {div_next_quotient[30:0], 1'b0};
+            if (div_trial >= {1'b0, div_step_divisor}) begin
+                div_trial = div_trial - {1'b0, div_step_divisor};
+                div_next_quotient[0] = 1'b1;
+            end
+            div_next_remainder = div_trial[31:0];
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            div_active        <= 1'b0;
+            div_steps         <= 2'd0;
+            div_quotient      <= 32'd0;
+            div_remainder     <= 32'd0;
+            div_divisor       <= 32'd0;
+            div_neg_quotient  <= 1'b0;
+            div_neg_remainder <= 1'b0;
+            div_by_zero       <= 1'b0;
+        end else if (!stall) begin
+            if (is_div && !ex_trap) begin
+                if (!div_active) begin
+                    div_active        <= 1'b1;
+                    div_steps         <= 2'd1;
+                    div_divisor       <= div_step_divisor;
+                    div_neg_quotient  <= !funct3[0] && (ex_rs1_data[31] ^ ex_rs2_data[31]);
+                    div_neg_remainder <= !funct3[0] && ex_rs1_data[31];
+                    div_by_zero       <= (ex_rs2_data == 32'd0);
+                end else if (div_steps == 2'd3) begin
+                    div_active <= 1'b0;
+                end else begin
+                    div_steps <= div_steps + 2'd1;
+                end
+                div_quotient  <= div_next_quotient;
+                div_remainder <= div_next_remainder;
+            end
+        end
+    end
+
+    always_comb begin
+        if (funct3[1])
+            div_result = div_neg_remainder ? (~div_next_remainder + 32'd1) : div_next_remainder;
+        else
+            div_result = (div_neg_quotient && !div_by_zero) ? (~div_next_quotient + 32'd1) : div_next_quotient;
+    end
+
+    always_comb begin
+        mul_u_result  = mul_u32(alu_operand_a, alu_operand_b);
+        mul_ss_result = mul_u32(abs32(alu_operand_a), abs32(alu_operand_b));
+        if (alu_operand_a[31] != alu_operand_b[31])
+            mul_ss_result = neg64(mul_ss_result);
+
+        mul_su_result = mul_u32(abs32(alu_operand_a), alu_operand_b);
+        if (alu_operand_a[31])
+            mul_su_result = neg64(mul_su_result);
+
+    end
+
     always_comb begin
         case (opcode)
             7'b0110111: alu_operand_a = 32'd0;       // LUI
@@ -306,9 +415,9 @@ module rv32i_3stage_cpu (
     always_comb begin
         case (opcode)
             7'b0110111, 7'b0010111: alu_result = alu_operand_a + alu_operand_b; // LUI, AUIPC
-            7'b0010011, 7'b0110011: begin // OP-IMM, OP
+            7'b0010011: begin // OP-IMM
                 case (funct3)
-                    3'b000: alu_result = (opcode == 7'b0110011 && funct7[5]) ? (alu_operand_a - alu_operand_b) : (alu_operand_a + alu_operand_b);
+                    3'b000: alu_result = alu_operand_a + alu_operand_b;
                     3'b001: alu_result = alu_operand_a << alu_operand_b[4:0];
                     3'b010: alu_result = ($signed(alu_operand_a) < $signed(alu_operand_b)) ? 32'd1 : 32'd0;
                     3'b011: alu_result = (alu_operand_a < alu_operand_b) ? 32'd1 : 32'd0;
@@ -317,6 +426,29 @@ module rv32i_3stage_cpu (
                     3'b110: alu_result = alu_operand_a | alu_operand_b;
                     3'b111: alu_result = alu_operand_a & alu_operand_b;
                 endcase
+            end
+            7'b0110011: begin // OP
+                if (is_op_m) begin
+                    case (funct3)
+                        3'b000: alu_result = mul_u_result[31:0];       // MUL
+                        3'b001: alu_result = mul_ss_result[63:32];     // MULH
+                        3'b010: alu_result = mul_su_result[63:32];     // MULHSU
+                        3'b011: alu_result = mul_u_result[63:32];      // MULHU
+                        3'b100, 3'b101, 3'b110, 3'b111: alu_result = div_result;
+                        default: alu_result = 32'd0;
+                    endcase
+                end else begin
+                    case (funct3)
+                        3'b000: alu_result = funct7[5] ? (alu_operand_a - alu_operand_b) : (alu_operand_a + alu_operand_b);
+                        3'b001: alu_result = alu_operand_a << alu_operand_b[4:0];
+                        3'b010: alu_result = ($signed(alu_operand_a) < $signed(alu_operand_b)) ? 32'd1 : 32'd0;
+                        3'b011: alu_result = (alu_operand_a < alu_operand_b) ? 32'd1 : 32'd0;
+                        3'b100: alu_result = alu_operand_a ^ alu_operand_b;
+                        3'b101: alu_result = funct7[5] ? sra_result : (alu_operand_a >> alu_operand_b[4:0]);
+                        3'b110: alu_result = alu_operand_a | alu_operand_b;
+                        3'b111: alu_result = alu_operand_a & alu_operand_b;
+                    endcase
+                end
             end
             7'b0000011, 7'b0100011: alu_result = alu_operand_a + alu_operand_b; // Load/Store address
             7'b1110011: alu_result = csr_rdata;                                 // CSR 読み出し値
@@ -410,6 +542,8 @@ module rv32i_3stage_cpu (
             ex_wb.rd_addr    <= 5'd0;
             ex_wb.opcode     <= 7'd0;
             ex_wb.funct3     <= 3'd0;
+            ex_wb.reg_write  <= 1'b0;
+        end else if (!stall && pipeline_hold) begin
             ex_wb.reg_write  <= 1'b0;
         end else if (!stall) begin
             ex_wb.pc         <= if_ex.pc;

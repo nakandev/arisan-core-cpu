@@ -13,6 +13,7 @@ module rv32i_ahb_bridge (
     input  logic [3:0]  cpu_dmem_be,
     input  logic [2:0]  cpu_dmem_size,
     output logic        bus_stall,
+    input  logic        pipeline_hold,
 
     // AHB-Lite Master Interfaces (指定の ahb_if を使用)
     ahb_if.lite_master  ahb_i, // Instruction Bus Master
@@ -49,7 +50,7 @@ module rv32i_ahb_bridge (
             end
 
             // パイプラインがストールしていないときのみ次のフェッチアドレスを発行
-            if (!bus_stall) begin
+            if (!bus_stall && !pipeline_hold) begin
                 imem_haddr_q    <= cpu_imem_addr;
                 imem_dp_valid_q <= 1'b1;
             end else begin
@@ -58,8 +59,8 @@ module rv32i_ahb_bridge (
         end
     end
 
-    assign ahb_i.HADDR     = (!bus_stall && ahb_i.HREADY) ? cpu_imem_addr : imem_haddr_q;
-    assign ahb_i.HTRANS    = (!bus_stall && ahb_i.HREADY) ? HTRANS_NONSEQ : HTRANS_IDLE;
+    assign ahb_i.HADDR     = (!bus_stall && !pipeline_hold && ahb_i.HREADY) ? cpu_imem_addr : imem_haddr_q;
+    assign ahb_i.HTRANS    = (!bus_stall && !pipeline_hold && ahb_i.HREADY) ? HTRANS_NONSEQ : HTRANS_IDLE;
     assign ahb_i.HWRITE    = 1'b0;
     assign ahb_i.HSIZE     = HSIZE_WORD;
     assign ahb_i.HBURST    = HBURST_SINGLE;

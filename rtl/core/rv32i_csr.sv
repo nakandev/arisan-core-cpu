@@ -82,7 +82,7 @@ module rv32i_csr (
         rdata  = 32'd0;
         case (addr)
             CSR_MSTATUS:   rdata = mstatus_w;
-            CSR_MISA:      rdata = 32'h4000_0100; // MXL=32, I
+            CSR_MISA:      rdata = 32'h4000_1100; // MXL=32, I, M
             CSR_MIE:       rdata = mie_reg;
             CSR_MTVEC:     rdata = mtvec_q;
             CSR_MSTATUSH:  rdata = 32'd0;

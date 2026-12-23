@@ -17,13 +17,14 @@ module rv32i_ahb_top (
     logic        dmem_we, dmem_re;
     logic [3:0]  dmem_be;
     logic [2:0]  dmem_size;
-    logic        bus_stall;
+    logic        bus_stall, pipeline_hold;
 
     // CPUコア インスタンス
     rv32i_3stage_cpu u_cpu (
         .clk        (clk),
         .rst_n      (rst_n),
         .stall      (bus_stall),
+        .pipeline_hold (pipeline_hold),
         .imem_addr  (imem_addr),
         .imem_rdata (imem_rdata),
         .dmem_addr  (dmem_addr),
@@ -51,6 +52,7 @@ module rv32i_ahb_top (
         .cpu_dmem_be    (dmem_be),
         .cpu_dmem_size  (dmem_size),
         .bus_stall      (bus_stall),
+        .pipeline_hold  (pipeline_hold),
         // AHB インターフェースの接続
         .ahb_i          (ahb_i),
         .ahb_d          (ahb_d)
